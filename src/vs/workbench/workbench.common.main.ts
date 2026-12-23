@@ -342,6 +342,9 @@ import './contrib/comments/browser/comments.contribution.js';
 // URL Support
 import './contrib/url/browser/url.contribution.js';
 
+// Video Call
+import './contrib/videoCall/browser/videoCall.contribution.js';
+
 // Webview
 import './contrib/webview/browser/webview.contribution.js';
 import './contrib/webviewPanel/browser/webviewPanel.contribution.js';
