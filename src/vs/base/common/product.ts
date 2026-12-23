@@ -312,6 +312,12 @@ export interface IProductConfiguration {
 	readonly emergencyAlertUrl?: string;
 	readonly voiceWsUrl?: string;
 
+	/** In-editor video-call defaults (signaling endpoint). */
+	readonly videoCall?: {
+		/** Signaling WebSocket endpoint, e.g. `wss://calls.example.com`. */
+		readonly signalingEndpoint?: string;
+	};
+
 	readonly remoteDefaultExtensionsIfInstalledLocally?: string[];
 
 	/**
