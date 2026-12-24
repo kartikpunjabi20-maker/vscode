@@ -92,6 +92,10 @@ export interface ICallService {
 	readonly cameraEnabled: boolean;
 	readonly onDidChangeMediaState: Event<ICallMediaState>;
 
+	/** Whether the outgoing video track currently carries screen capture instead of the camera. */
+	readonly isScreenSharing: boolean;
+	readonly onDidChangeScreenShare: Event<boolean>;
+
 	/**
 	 * The typed signaling error that produced the current `ServerError` state,
 	 * or a mid-call relay failure. Cleared on the next entry attempt.
@@ -124,6 +128,14 @@ export interface ICallService {
 
 	/** Flips the local video track's `enabled` and emits `onDidChangeMediaState`. */
 	toggleCamera(): void;
+
+	/**
+	 * Starts screen sharing by replacing the outgoing video track on every
+	 * existing peer connection (`replaceTrack` — no renegotiation), or stops
+	 * sharing and restores the camera track. The camera track itself is kept
+	 * alive while sharing so it can be restored.
+	 */
+	toggleScreenShare(): Promise<void>;
 }
 
 /**

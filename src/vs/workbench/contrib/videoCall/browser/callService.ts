@@ -109,6 +109,9 @@ export class CallService extends Disposable implements ICallService {
 	private readonly _onDidChangeMediaState = this._register(new Emitter<ICallMediaState>());
 	readonly onDidChangeMediaState = this._onDidChangeMediaState.event;
 
+	private readonly _onDidChangeScreenShare = this._register(new Emitter<boolean>());
+	readonly onDidChangeScreenShare = this._onDidChangeScreenShare.event;
+
 	private readonly _onDidSignalingConnectionLost = this._register(new Emitter<ISignalingCloseDetails>());
 	readonly onDidSignalingConnectionLost = this._onDidSignalingConnectionLost.event;
 
@@ -135,6 +138,10 @@ export class CallService extends Disposable implements ICallService {
 
 	private _lastError: { code: string; message: string } | undefined;
 	get lastError(): { code: string; message: string } | undefined { return this._lastError; }
+
+	private _screenShareTrack: MediaStreamTrack | undefined;
+	private _screenSharing = false;
+	get isScreenSharing(): boolean { return this._screenSharing; }
 
 	private readonly peers = new Map<string, PeerEntry>();
 
@@ -235,6 +242,9 @@ export class CallService extends Disposable implements ICallService {
 	 */
 	private _teardown(): void {
 		this.signalingListeners.clear();
+		if (this._screenSharing) {
+			this._stopScreenShare();
+		}
 		for (const participantId of [...this.peers.keys()]) {
 			this._disposePeer(participantId);
 		}
@@ -300,6 +310,72 @@ export class CallService extends Disposable implements ICallService {
 		videoTrack.enabled = !videoTrack.enabled;
 		this._cameraEnabled = videoTrack.enabled;
 		this._onDidChangeMediaState.fire({ micEnabled: this._micEnabled, cameraEnabled: this._cameraEnabled });
+	}
+
+	// ---- Screen share ---------------------------------------------------------
+
+	/** Factory hook so tests can stub screen capture. */
+	protected _getDisplayMedia(): Promise<MediaStream> {
+		return navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+	}
+
+	async toggleScreenShare(): Promise<void> {
+		if (this._screenSharing) {
+			this._stopScreenShare();
+			return;
+		}
+		const cameraTrack = this._localStream?.getVideoTracks()[0];
+		if (!cameraTrack) {
+			throw new Error('No camera video track to replace');
+		}
+		const stream = await this._getDisplayMedia();
+		const screenTrack = stream.getVideoTracks()[0];
+		if (!screenTrack) {
+			for (const track of stream.getTracks()) {
+				track.stop();
+			}
+			throw new Error('Screen capture produced no video track');
+		}
+		this._replaceOutgoingVideoTrack(screenTrack);
+		this._screenShareTrack = screenTrack;
+		this._screenSharing = true;
+		// The browser's own "stop sharing" affordance ends the track; treat that
+		// as a stop so the camera track is restored either way.
+		screenTrack.onended = () => {
+			if (this._screenSharing) {
+				this._stopScreenShare();
+			}
+		};
+		this._onDidChangeScreenShare.fire(true);
+	}
+
+	private _stopScreenShare(): void {
+		const screenTrack = this._screenShareTrack;
+		this._screenShareTrack = undefined;
+		this._screenSharing = false;
+		if (screenTrack) {
+			screenTrack.onended = null;
+			screenTrack.stop();
+		}
+		// The camera track was kept alive (only unbound from the senders) while
+		// sharing, so restoring it needs no renegotiation either.
+		const cameraTrack = this._localStream?.getVideoTracks()[0];
+		if (cameraTrack) {
+			this._replaceOutgoingVideoTrack(cameraTrack);
+		}
+		this._onDidChangeScreenShare.fire(false);
+	}
+
+	private _replaceOutgoingVideoTrack(track: MediaStreamTrack): void {
+		for (const entry of this.peers.values()) {
+			for (const sender of entry.senders) {
+				if (sender.track?.kind === 'video') {
+					sender.replaceTrack(track).catch(error => {
+						this.logService.warn('[videoCall] Failed to replace outgoing video track', error);
+					});
+				}
+			}
+		}
 	}
 
 	// ---- Peer connections -----------------------------------------------------
