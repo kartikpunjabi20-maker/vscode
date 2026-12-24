@@ -1,0 +1,10 @@
+{
+	"name": "call-signaling-server",
+	"private": true,
+	"type": "module",
+	"description": "Zero-config WebRTC signaling server for in-editor video calls. Development tool, not shipped with VS Code.",
+	"devDependencies": {
+		"@types/node": "^24.0.0",
+		"@types/ws": "^8.18.0"
+	}
+}

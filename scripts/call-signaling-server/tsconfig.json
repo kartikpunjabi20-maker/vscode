@@ -1,0 +1,16 @@
+{
+	"compilerOptions": {
+		"module": "nodenext",
+		"moduleResolution": "nodenext",
+		"allowImportingTsExtensions": true,
+		"target": "es2022",
+		"noEmit": true,
+		"strict": true,
+		"noUnusedLocals": true,
+		"noImplicitReturns": true,
+		"noUncheckedIndexedAccess": true,
+		"types": ["node"],
+		"skipLibCheck": true
+	},
+	"include": ["*.ts", "../../src/vs/workbench/contrib/videoCall/common/callRoomRegistry.ts"]
+}
