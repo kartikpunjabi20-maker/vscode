@@ -27,6 +27,7 @@ import type { CallState } from '../../common/callService.js';
 
 class TestMediaStreamTrack {
 	stopped = false;
+	onended: (() => void) | null = null;
 	constructor(public enabled = true, public kind: 'audio' | 'video' = 'audio') { }
 	stop(): void { this.stopped = true; }
 }
@@ -43,11 +44,18 @@ class TestMediaStream {
 }
 
 class TestRtpSender {
+	replacedWith: MediaStreamTrack | undefined;
 	constructor(public track: MediaStreamTrack) { }
+	replaceTrack(track: MediaStreamTrack): Promise<void> {
+		this.replacedWith = track;
+		this.track = track;
+		return Promise.resolve();
+	}
 }
 
 class TestPeerConnection implements ICallPeerConnection {
 	readonly sentTracks: MediaStreamTrack[] = [];
+	readonly senders: TestRtpSender[] = [];
 	readonly addedCandidates: RTCIceCandidateInit[] = [];
 	ontrack: ((event: RTCTrackEvent) => void) | null = null;
 	onconnectionstatechange: ((event: Event) => void) | null = null;
@@ -61,7 +69,9 @@ class TestPeerConnection implements ICallPeerConnection {
 
 	addTrack(track: MediaStreamTrack): RTCRtpSender {
 		this.sentTracks.push(track);
-		return new TestRtpSender(track) as unknown as RTCRtpSender;
+		const sender = new TestRtpSender(track);
+		this.senders.push(sender);
+		return sender as unknown as RTCRtpSender;
 	}
 
 	createOffer(): Promise<RTCSessionDescriptionInit> {
@@ -156,6 +166,9 @@ class TestSignalingClient extends Disposable implements ISignalingClient {
 class TestCallService extends CallService {
 	readonly testPeer = new TestPeerConnection();
 	readonly testStream: TestMediaStream;
+	/** Screen-capture stream returned by `_getDisplayMedia`; defaults to one video track. */
+	screenStream: TestMediaStream | undefined;
+	nextGetDisplayMediaError: Error | undefined;
 
 	constructor(
 		signalingClient: TestSignalingClient,
@@ -185,6 +198,15 @@ class TestCallService extends CallService {
 
 	protected override _createRemoteStream(): MediaStream {
 		return new TestMediaStream() as unknown as MediaStream;
+	}
+
+	protected override _getDisplayMedia(): Promise<MediaStream> {
+		if (this.nextGetDisplayMediaError) {
+			const error = this.nextGetDisplayMediaError;
+			this.nextGetDisplayMediaError = undefined;
+			return Promise.reject(error);
+		}
+		return Promise.resolve((this.screenStream ?? new TestMediaStream([new TestMediaStreamTrack(true, 'video')])) as unknown as MediaStream);
 	}
 }
 
@@ -223,6 +245,8 @@ suite('CallService', () => {
 
 		test('start walks Idle → RequestingMedia → Connecting and surfaces the join code', async () => {
 			const { service, signaling, states } = createService();
+			const joinCodes: (string | undefined)[] = [];
+			store.add(service.onDidChangeJoinCode(code => joinCodes.push(code)));
 			await service.startCall('Alice');
 			assert.strictEqual(service.state, 'Connecting');
 			assert.deepStrictEqual(signaling.sent, [{ kind: 'createRoom', name: 'Alice' }]);
@@ -231,6 +255,22 @@ suite('CallService', () => {
 			assert.strictEqual(service.joinCode, 'H7K2M9');
 			assert.strictEqual(service.you?.participantId, 'p-host');
 			assert.deepStrictEqual(states, ['RequestingMedia', 'Connecting']);
+			// The pane re-renders only when the change is announced: the code must fire.
+			assert.deepStrictEqual(joinCodes, ['H7K2M9']);
+		});
+
+		test('leaving clears the join code and announces the change', async () => {
+			const { service, signaling } = createService();
+			const joinCodes: (string | undefined)[] = [];
+			store.add(service.onDidChangeJoinCode(code => joinCodes.push(code)));
+			await service.startCall('Alice');
+			signaling.fireMessage({ kind: 'roomCreated', joinCode: 'H7K2M9', you: HOST });
+			assert.strictEqual(service.joinCode, 'H7K2M9');
+
+			service.leaveCall();
+
+			assert.strictEqual(service.joinCode, undefined);
+			assert.deepStrictEqual(joinCodes, ['H7K2M9', undefined]);
 		});
 
 		test('media permission denial lands in PermissionDenied and never connects', async () => {
@@ -565,6 +605,98 @@ suite('CallService', () => {
 			await service.startCall('Alice');
 
 			assert.deepStrictEqual(signaling.connectCalls, [{ endpoint: 'ws://override:1234', token: 'tok-1' }]);
+		});
+	});
+
+	suite('screen share', () => {
+		function videoSender(service: TestCallService): TestRtpSender {
+			const sender = service.testPeer.senders.find(s => s.track.kind === 'video');
+			if (!sender) {
+				throw new Error('the peer connection must have a video sender');
+			}
+			return sender;
+		}
+
+		test('starting shares replaces the outgoing camera track with the screen track', async () => {
+			const { service, signaling } = createService();
+			await enterInCall(service, signaling);
+			const sharingStates: boolean[] = [];
+			store.add(service.onDidChangeScreenShare(active => sharingStates.push(active)));
+
+			const screenTrack = new TestMediaStreamTrack(true, 'video');
+			service.screenStream = new TestMediaStream([screenTrack]);
+			await service.toggleScreenShare();
+
+			const sender = videoSender(service);
+			assert.strictEqual(sender.replacedWith, screenTrack as unknown as MediaStreamTrack, 'the screen track rides the existing sender');
+			assert.strictEqual(sender.track, screenTrack as unknown as MediaStreamTrack);
+			assert.strictEqual(service.isScreenSharing, true);
+			assert.deepStrictEqual(sharingStates, [true]);
+			assert.deepStrictEqual(signaling.sent.filter(m => m.kind === 'offer'), [], 'replaceTrack must not renegotiate');
+		});
+
+		test('stopping share restores the camera track and stops the screen track', async () => {
+			const { service, signaling } = createService();
+			await enterInCall(service, signaling);
+
+			const cameraTrack = service.testStream.getVideoTracks()[0];
+			const screenTrack = new TestMediaStreamTrack(true, 'video');
+			service.screenStream = new TestMediaStream([screenTrack]);
+			await service.toggleScreenShare();
+			const sharingStates: boolean[] = [];
+			store.add(service.onDidChangeScreenShare(active => sharingStates.push(active)));
+
+			await service.toggleScreenShare();
+
+			const sender = videoSender(service);
+			assert.strictEqual(sender.replacedWith, cameraTrack as unknown as MediaStreamTrack, 'the camera track comes back');
+			assert.strictEqual(service.isScreenSharing, false);
+			assert.strictEqual(screenTrack.stopped, true, 'the screen track is stopped once unshared');
+			assert.deepStrictEqual(sharingStates, [false]);
+		});
+
+		test('leaving while sharing stops the screen track on the teardown path', async () => {
+			const { service, signaling } = createService();
+			await enterInCall(service, signaling);
+
+			const screenTrack = new TestMediaStreamTrack(true, 'video');
+			service.screenStream = new TestMediaStream([screenTrack]);
+			await service.toggleScreenShare();
+
+			service.leaveCall();
+
+			assert.strictEqual(screenTrack.stopped, true);
+			assert.strictEqual(service.isScreenSharing, false);
+		});
+
+		test('toggling outside a call fails loudly — there is no camera track to replace', async () => {
+			const { service } = createService();
+			await assert.rejects(() => service.toggleScreenShare(), /No camera video track/);
+			assert.strictEqual(service.isScreenSharing, false);
+		});
+
+		test('the browser ending the screen track (stop-sharing bar) restores the camera track', async () => {
+			const { service, signaling } = createService();
+			await enterInCall(service, signaling);
+
+			const cameraTrack = service.testStream.getVideoTracks()[0];
+			const screenTrack = new TestMediaStreamTrack(true, 'video');
+			service.screenStream = new TestMediaStream([screenTrack]);
+			await service.toggleScreenShare();
+			assert.strictEqual(service.isScreenSharing, true);
+
+			// The track's own ended handler fires when the user clicks the
+			// browser's stop-sharing affordance.
+			const endedHandler = screenTrack.onended as (() => void) | null;
+			if (!endedHandler) {
+				throw new Error('the screen track must carry an ended handler while sharing');
+			}
+			endedHandler();
+
+			const sender = videoSender(service);
+			assert.strictEqual(sender.replacedWith, cameraTrack as unknown as MediaStreamTrack);
+			assert.strictEqual(service.isScreenSharing, false);
+			assert.strictEqual(screenTrack.stopped, true);
 		});
 	});
 });
