@@ -103,6 +103,9 @@ export class CallService extends Disposable implements ICallService {
 	private readonly _onDidChangeParticipants = this._register(new Emitter<void>());
 	readonly onDidChangeParticipants = this._onDidChangeParticipants.event;
 
+	private readonly _onDidChangeJoinCode = this._register(new Emitter<string | undefined>());
+	readonly onDidChangeJoinCode = this._onDidChangeJoinCode.event;
+
 	private readonly _onDidChangeLocalStream = this._register(new Emitter<MediaStream | undefined>());
 	readonly onDidChangeLocalStream = this._onDidChangeLocalStream.event;
 
@@ -263,6 +266,7 @@ export class CallService extends Disposable implements ICallService {
 		this._you = undefined;
 		this._joinCode = undefined;
 		this._isHost = false;
+		this._onDidChangeJoinCode.fire(undefined);
 		this._onDidChangeParticipants.fire();
 	}
 
@@ -538,6 +542,7 @@ export class CallService extends Disposable implements ICallService {
 				this._you = message.you;
 				this._joinCode = message.joinCode;
 				this._isHost = true;
+				this._onDidChangeJoinCode.fire(this._joinCode);
 				break;
 			case 'roomJoined': {
 				this._you = message.you;

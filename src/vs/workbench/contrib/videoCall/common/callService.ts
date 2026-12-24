@@ -83,6 +83,7 @@ export interface ICallService {
 
 	/** The join code to share out-of-band; defined for the host while a room exists. */
 	readonly joinCode: string | undefined;
+	readonly onDidChangeJoinCode: Event<string | undefined>;
 
 	/** The local camera/mic stream for the active call, if media was acquired. */
 	readonly localStream: MediaStream | undefined;

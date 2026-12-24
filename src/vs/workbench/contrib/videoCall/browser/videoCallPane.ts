@@ -105,6 +105,7 @@ export class VideoCallPane extends ViewPane {
 
 		this.eventListeners.add(callService.onDidChangeState(() => this.update()));
 		this.eventListeners.add(callService.onDidChangeParticipants(() => this.update()));
+		this.eventListeners.add(callService.onDidChangeJoinCode(() => this.update()));
 		this.eventListeners.add(callService.onDidChangeLocalStream(() => this.update()));
 		this.eventListeners.add(callService.onDidChangeMediaState(() => this.update()));
 		this.eventListeners.add(callService.onDidChangeScreenShare(() => this.update()));

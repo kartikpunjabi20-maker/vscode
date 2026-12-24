@@ -245,6 +245,8 @@ suite('CallService', () => {
 
 		test('start walks Idle → RequestingMedia → Connecting and surfaces the join code', async () => {
 			const { service, signaling, states } = createService();
+			const joinCodes: (string | undefined)[] = [];
+			store.add(service.onDidChangeJoinCode(code => joinCodes.push(code)));
 			await service.startCall('Alice');
 			assert.strictEqual(service.state, 'Connecting');
 			assert.deepStrictEqual(signaling.sent, [{ kind: 'createRoom', name: 'Alice' }]);
@@ -253,6 +255,22 @@ suite('CallService', () => {
 			assert.strictEqual(service.joinCode, 'H7K2M9');
 			assert.strictEqual(service.you?.participantId, 'p-host');
 			assert.deepStrictEqual(states, ['RequestingMedia', 'Connecting']);
+			// The pane re-renders only when the change is announced: the code must fire.
+			assert.deepStrictEqual(joinCodes, ['H7K2M9']);
+		});
+
+		test('leaving clears the join code and announces the change', async () => {
+			const { service, signaling } = createService();
+			const joinCodes: (string | undefined)[] = [];
+			store.add(service.onDidChangeJoinCode(code => joinCodes.push(code)));
+			await service.startCall('Alice');
+			signaling.fireMessage({ kind: 'roomCreated', joinCode: 'H7K2M9', you: HOST });
+			assert.strictEqual(service.joinCode, 'H7K2M9');
+
+			service.leaveCall();
+
+			assert.strictEqual(service.joinCode, undefined);
+			assert.deepStrictEqual(joinCodes, ['H7K2M9', undefined]);
 		});
 
 		test('media permission denial lands in PermissionDenied and never connects', async () => {
